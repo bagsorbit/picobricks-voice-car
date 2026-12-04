@@ -36,15 +36,19 @@ I2C_FREQ = 100000
 
 
 def make_i2c():
-    return I2C(0, scl=Pin(5), sda=Pin(4), freq=I2C_FREQ)
+    # A full screen is ~1 KB, about 90 ms at 100 kHz: longer than the default 50 ms
+    # limit, which made every screen update fail (no eyes). Allow 200 ms.
+    return I2C(0, scl=Pin(5), sda=Pin(4), freq=I2C_FREQ, timeout=200000)
 
 
 i2c = make_i2c()
 motor = MotorDriver(i2c)
 try:
     oled = SSD1306_I2C(128, 64, i2c, addr=0x3C)
-except Exception:
+    screen_error = None
+except Exception as e:
     oled = None
+    screen_error = e
 rgb = WS2812(num_leds=1, pin_num=6, brightness=0.4)
 buzzer = PWM(Pin(20))
 buzzer.duty_u16(0)
@@ -664,6 +668,8 @@ def step(state={"buf": "", "dist_at": 0, "sent_dist": -1, "sent_at": 0}):
 
 def run():
     log("boot: Voice Car", VERSION)
+    if screen_error is not None:
+        log("screen not working:", screen_error)
     drive("stop")
     set_wheels("stop")
     motors.now_pwm = [0, 0]
