@@ -42,7 +42,8 @@ The driving words work with PicoBricks' own voice car code. Everything else (spe
 
 - stops when driving forward towards something closer than 15 cm (can be switched off)
 - stops if the phone goes quiet for 2.5 seconds, for example if Bluetooth drops
-- still works with PicoBricks' app and the IR remote (2/8/4/6 drive, 5 or OK stop, 1 horn, 3 party lights, 7 wander, 9 follow, * slower, # faster)
+- still understands PicoBricks' own app
+- the IR remote is off: on the tested board its receiver shares pin GP0 with the Bluetooth module (set `IR_PIN` in `car/main.py` if yours is elsewhere)
 
 The page notices which code the car has and only shows the extra controls when it's there.
 
@@ -60,9 +61,9 @@ It saves the car's old `main.py` and `picobricks.py` to `car/backups/`, fetches 
 
 MicroBlocks replaces MicroPython, so MicroPython has to go back on first: hold the white BOOTSEL button on the Pico while plugging it in, then copy the MicroPython file for your board (Pico or Pico W, from [micropython.org](https://micropython.org/download/)) onto the RPI-RP2 drive that appears. Then run `car/install.sh`. MicroBlocks can be put back the same way later.
 
-## Pins (from PicoBricks' voice car example)
+## Pins
 
-HC-05 on UART1 (GP8 TX, GP9 RX, 9600 baud) · motor driver and OLED on I2C0 (GP4 SDA, GP5 SCL; driver 0x22, OLED 0x3C) · RGB LED GP6 · buzzer GP20 · ultrasonic TRIG GP15, ECHO GP14 · IR receiver GP0.
+HC-05 on UART0 (GP0 TX, GP1 RX, 9600 baud; found by testing, PicoBricks' example code says GP8/GP9) · motor driver and OLED on I2C0 (GP4 SDA, GP5 SCL; driver 0x22, OLED 0x3C) · RGB LED GP6 · buzzer GP20 · ultrasonic TRIG GP15, ECHO GP14 · IR receiver GP0 (shared with the HC-05, so unused).
 
 ## How the phone talks to the car
 

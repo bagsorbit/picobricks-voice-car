@@ -4,9 +4,9 @@
 # Plain words (forward, backward, left, right, stop) also work, so other apps still drive it.
 #
 # Needs PicoBricks' own picobricks.py on the Pico next to this file.
-# Pins match PicoBricks' voice car example: HC-05 on UART1 (GP8 TX, GP9 RX), motor driver
+# Pins: HC-05 on UART0 (GP0 TX, GP1 RX; PicoBricks' example says GP8/GP9), motor driver
 # and OLED on I2C0 (GP4 SDA, GP5 SCL), RGB LED GP6, buzzer GP20, ultrasonic TRIG GP15 /
-# ECHO GP14, IR receiver GP0.
+# ECHO GP14. IR remote off (its receiver shares GP0 with the HC-05).
 
 import time
 import random
@@ -22,7 +22,7 @@ FOLLOW_NEAR = 14       # follow mode backs off closer than this
 FOLLOW_FAR = 28        # and drives on further than this
 FOLLOW_LOST = 90       # nothing in front: wait
 DEADMAN_MS = 2500      # the app pings every second; stop if it goes quiet
-MIN_PWM = 70           # below this the motors only hum
+MIN_PWM = 130          # PicoBricks: both motors together don't move at 128 or below
 TURN_PWM = 200
 
 # ---------------- hardware ----------------
@@ -37,7 +37,9 @@ buzzer = PWM(Pin(20))
 buzzer.duty_u16(0)
 trig = Pin(15, Pin.OUT)
 echo = Pin(14, Pin.IN)
-bt = UART(1, baudrate=9600, tx=Pin(8), rx=Pin(9))
+# This board's WIRELESS slot is on UART0: GP0 (to HC-05) and GP1 (from HC-05), found by
+# testing on the car 2026-12-04. PicoBricks' example code says GP8/GP9, which is wrong here.
+bt = UART(0, baudrate=9600, tx=Pin(0), rx=Pin(1))
 
 # ---------------- state ----------------
 speed = 100            # percent
@@ -75,14 +77,16 @@ def set_wheels(cmd):
     s = pwm_for(speed)
     t = max(pwm_for(speed * TURN_PWM // 255), 150)
     try:
+        # Motors are mounted mirror-image: forward runs motor 1 one way and motor 2 the
+        # other (matches the user's working MicroBlocks IR car: 2 = M1 back, M2 fwd).
         if cmd == "forward":
-            motor.dc(1, s, 0); motor.dc(2, s, 0)
+            motor.dc(1, s, 1); motor.dc(2, s, 0)
         elif cmd == "backward":
-            motor.dc(1, s, 1); motor.dc(2, s, 1)
+            motor.dc(1, s, 0); motor.dc(2, s, 1)
         elif cmd == "right":
-            motor.dc(1, t, 0); motor.dc(2, t, 1)
+            motor.dc(1, t, 0); motor.dc(2, t, 0)
         elif cmd == "left":
-            motor.dc(1, t, 1); motor.dc(2, t, 0)
+            motor.dc(1, t, 1); motor.dc(2, t, 1)
         else:
             motor.dc(1, 0, 0); motor.dc(2, 0, 0)
     except OSError:
@@ -475,10 +479,14 @@ def on_ir(data, addr, ctrl):
         ir_code = data
 
 
-try:
-    NEC_16(Pin(0, Pin.IN), on_ir)
-except Exception:
-    pass
+# The IR receiver is also on GP0, which the Bluetooth module uses on this board,
+# so the IR remote is switched off. Set IR_PIN to a free pin if the receiver is moved.
+IR_PIN = None
+if IR_PIN is not None:
+    try:
+        NEC_16(Pin(IR_PIN, Pin.IN), on_ir)
+    except Exception:
+        pass
 
 IR_KEYS = {
     IR_RX.number_2: "forward", IR_RX.number_up: "forward",
