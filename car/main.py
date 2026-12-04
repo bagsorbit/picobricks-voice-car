@@ -257,7 +257,7 @@ class Sound:
         f, ms = self.queue.pop(0)
         if f:
             buzzer.freq(f)
-            buzzer.duty_u16(2000)
+            buzzer.duty_u16(32768)   # half duty = loudest for the buzzer (PicoBricks' 2000 is very quiet)
         else:
             buzzer.duty_u16(0)
         self.until = time.ticks_add(now(), ms)
