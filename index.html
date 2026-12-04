@@ -283,10 +283,9 @@
   async function connect() {
     if (!hasSerial) { log('No Web Serial in this browser'); return; }
     try {
-      port = await navigator.serial.requestPort({
-        allowedBluetoothServiceClassIds: [SPP],
-        filters: [{ bluetoothServiceClassId: SPP }]
-      });
+      // No filter: some HC-05 modules don't advertise the serial service until first use,
+      // and a filtered list then shows nothing. Pick "HC-05" from the full list.
+      port = await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: [SPP] });
       await port.open({ baudRate: 9600 });
       writer = port.writable.getWriter();
       setConnected(true, 'connected');
