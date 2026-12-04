@@ -22,7 +22,7 @@ FOLLOW_NEAR = 14       # follow mode backs off closer than this
 FOLLOW_FAR = 28        # and drives on further than this
 FOLLOW_LOST = 90       # nothing in front: wait
 DEADMAN_MS = 2500      # the app pings every second; stop if it goes quiet
-MIN_PWM = 130          # PicoBricks: both motors together don't move at 128 or below
+MIN_PWM = 0            # same scale as MicroBlocks: speed 20 = 51 of 255 (the user's working IR car)
 TURN_PWM = 200
 
 # ---------------- hardware ----------------
@@ -51,7 +51,7 @@ echo = Pin(14, Pin.IN)
 bt = UART(0, baudrate=9600, tx=Pin(0), rx=Pin(1))
 
 # ---------------- state ----------------
-speed = 60             # percent; full power from the start can drop the Bluetooth link
+speed = 40             # percent. Higher power froze the motor driver chip on the car (2026-12-04)
 move = "stop"          # what the wheels are doing
 mode = "manual"        # manual, wander, follow
 guard = True
@@ -178,7 +178,7 @@ def recover_bus():
 
 def set_wheels(cmd):
     s = pwm_for(speed)
-    t = max(pwm_for(speed * TURN_PWM // 255), 150)
+    t = pwm_for(speed * TURN_PWM // 255)
     # Motors are mounted mirror-image: forward runs motor 1 one way and motor 2 the
     # other (matches the user's working MicroBlocks IR car: 2 = M1 back, M2 fwd).
     if cmd == "forward":
