@@ -90,6 +90,7 @@
   <span id="connState">not connected</span>
 </header>
 
+<div id="powerNote" class="warn hidden">The car restarted after the motors started: its batteries can't supply enough power. Try fresh or fully charged batteries, or lower the speed.</div>
 <div id="noSerial" class="warn hidden">This browser can't reach Bluetooth serial. Open the page in Chrome on Android (version 138 or newer). You can still try the voice part: commands will show in the log.</div>
 
 <div class="row">
@@ -285,7 +286,38 @@
     try {
       // No filter: some HC-05 modules don't advertise the serial service until first use,
       // and a filtered list then shows nothing. Pick "HC-05" from the full list.
-      port = await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: [SPP] });
+      const chosen = await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: [SPP] });
+      lastPort = chosen; userClosed = false;
+      await openPort(chosen);
+    } catch (e) {
+      log('Connect failed: ' + e.message);
+      if (/No port selected/i.test(e.message)) log('Tip: pair the HC-05 in Android Bluetooth settings first (PIN 1234 or 0000).');
+      await cleanup();
+    }
+  }
+
+  // ---------- reconnect by itself after a drop ----------
+  let lastPort = null, userClosed = false, lostAt = 0, reconnecting = false;
+  async function linkLost(why) {
+    log('Link lost' + (why ? ': ' + why : ''));
+    await cleanup();
+    if (userClosed || !lastPort || reconnecting) return;
+    lostAt = Date.now(); reconnecting = true;
+    $('connState').textContent = 'reconnecting…';
+    for (let i = 0; i < 15 && !userClosed; i++) {
+      await new Promise(r => setTimeout(r, 2000));
+      if (userClosed) break;
+      try { await openPort(lastPort); log('Reconnected'); reconnecting = false; return; }
+      catch (e) { try { await lastPort.close(); } catch {} port = null; }
+      $('connState').textContent = 'reconnecting… ' + (i + 1);
+    }
+    reconnecting = false;
+    if (!userClosed) { setConnected(false); log('Could not reconnect: tap Connect car'); }
+  }
+
+  async function openPort(p) {
+    {
+      port = p;
       await port.open({ baudRate: 9600 });
       writer = port.writable.getWriter();
       setConnected(true, 'connected');
@@ -297,17 +329,13 @@
       sendLine('hello', true);
       setTimeout(() => { if (writer && !fancy) { sendLine('hello', true); } }, 1200);
       setTimeout(() => { if (writer && !fancy) { $('basicNote').classList.remove('hidden'); log('No reply from the car: basic code, driving only'); } }, 2600);
-    } catch (e) {
-      log('Connect failed: ' + e.message);
-      if (/No port selected/i.test(e.message)) log('Tip: pair the HC-05 in Android Bluetooth settings first (PIN 1234 or 0000).');
-      await cleanup();
     }
   }
 
   async function readLoop() {
-    const dec = new TextDecoder();
+    const dec = new TextDecoder(), myPort = port;
     try {
-      while (port && port.readable) {
+      while (port === myPort && port.readable) {
         reader = port.readable.getReader();
         try {
           for (;;) {
@@ -321,19 +349,20 @@
             }
             if (inBuf.length > 200) inBuf = '';
           }
-        } finally { reader.releaseLock(); reader = null; }
+        } finally { try { reader.releaseLock(); } catch {} reader = null; }
+        if (!userClosed && port === myPort) throw new Error('stream ended');
       }
     } catch (e) {
-      log('Link lost: ' + e.message);
-      await cleanup();
+      if (!userClosed && port === myPort) linkLost(e.message);
     }
   }
 
   async function cleanup() {
-    try { if (reader) await reader.cancel(); } catch {}
-    try { if (writer) { writer.releaseLock(); } } catch {}
-    try { if (port) await port.close(); } catch {}
-    port = writer = reader = null;
+    const p = port, r = reader, w = writer;
+    port = writer = reader = null;          // first, so the read loop knows this close is ours
+    try { if (r) await r.cancel(); } catch {}
+    try { if (w) w.releaseLock(); } catch {}
+    try { if (p) await p.close(); } catch {}
     setConnected(false);
     setFancy(false);
   }
@@ -359,7 +388,17 @@
     const [kind, ...rest] = line.split(' ');
     const arg = rest.join(' ');
     switch (kind) {
-      case 'HELLO': if (!fancy) { setFancy(true); setConnected(true, 'Voice Car code'); log('Car runs Voice Car code ' + (rest[1] || '')); } return;
+      case 'HELLO': {
+        const up = +((line.match(/up=(\d+)/) || [])[1] ?? -1);
+        if (lostAt && up >= 0) {
+          const gone = (Date.now() - lostAt) / 1000;
+          if (up < gone + 5) { log(`The car restarted (on for ${up} s): a power dip, probably from the motors. Try fresh batteries or a lower speed.`); $('powerNote').classList.remove('hidden'); }
+          else log(`Only Bluetooth dropped; the car kept running (on for ${up} s).`);
+          lostAt = 0;
+        }
+        if (!fancy) { setFancy(true); setConnected(true, 'Voice Car code'); log('Car runs Voice Car code ' + (rest[1] || '')); }
+        return;
+      }
       case 'DIST': showDist(+arg); return;
       case 'SPEED': $('speed').value = +arg; $('speedOut').textContent = arg + '%'; return;
       case 'MODE': showMode(arg); if (arg !== 'manual') { base = 'stop'; showAction('stop', arg); } return;
@@ -379,6 +418,7 @@
   }
 
   async function disconnect() {
+    userClosed = true;
     await send('stop');
     await cleanup();
     log('Disconnected');
@@ -401,7 +441,7 @@
   async function write(out, quiet) {
     if (!writer) { if (!quiet) log(`(not connected) would send: ${out}`); return; }
     try { await writer.write(enc.encode(out + '\n')); if (!quiet) log('sent: ' + out); }
-    catch (e) { log('Send failed: ' + e.message); await cleanup(); }
+    catch (e) { if (port) linkLost('send failed: ' + e.message); }
   }
 
   // ---------- record and replay a route ----------

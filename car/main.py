@@ -42,7 +42,7 @@ echo = Pin(14, Pin.IN)
 bt = UART(0, baudrate=9600, tx=Pin(0), rx=Pin(1))
 
 # ---------------- state ----------------
-speed = 100            # percent
+speed = 60             # percent; full power from the start can drop the Bluetooth link
 move = "stop"          # what the wheels are doing
 mode = "manual"        # manual, wander, follow
 guard = True
@@ -73,24 +73,73 @@ def pwm_for(pct):
     return int(MIN_PWM + (255 - MIN_PWM) * pct / 100)
 
 
+# Soft start: motors ramp up instead of jumping to full power. A sudden full-power start
+# dips the battery enough to drop the Bluetooth link (seen on the car 2026-12-04).
+RAMP_MS = 350
+
+
+class Motors:
+    target = [(0, 0), (0, 0)]      # (pwm, direction) for motor 1 and 2
+    now_pwm = [0, 0]
+    now_dir = [0, 0]
+    last = 0
+
+    def set(self, m1, m2):
+        self.target = [m1, m2]
+        if m1[0] == 0 and m2[0] == 0:
+            self.now_pwm = [0, 0]  # stopping is always instant
+            self.write()
+
+    def write(self):
+        try:
+            for i in (0, 1):
+                motor.dc(i + 1, self.now_pwm[i], self.now_dir[i])
+        except OSError:
+            pass
+
+    def tick(self):
+        if since(self.last) < 20:
+            return
+        self.last = now()
+        step = max(1, 255 * 20 // RAMP_MS)
+        changed = False
+        for i in (0, 1):
+            pwm, d = self.target[i]
+            if d != self.now_dir[i] and self.now_pwm[i] > 0:
+                pwm = 0                      # slow to a stop before reversing
+            elif d != self.now_dir[i]:
+                self.now_dir[i] = d
+                changed = True
+            cur = self.now_pwm[i]
+            if cur < pwm:
+                cur = min(pwm, cur + step)
+            elif cur > pwm:
+                cur = max(pwm, cur - step * 2)
+            if cur != self.now_pwm[i]:
+                self.now_pwm[i] = cur
+                changed = True
+        if changed:
+            self.write()
+
+
+motors = Motors()
+
+
 def set_wheels(cmd):
     s = pwm_for(speed)
     t = max(pwm_for(speed * TURN_PWM // 255), 150)
-    try:
-        # Motors are mounted mirror-image: forward runs motor 1 one way and motor 2 the
-        # other (matches the user's working MicroBlocks IR car: 2 = M1 back, M2 fwd).
-        if cmd == "forward":
-            motor.dc(1, s, 1); motor.dc(2, s, 0)
-        elif cmd == "backward":
-            motor.dc(1, s, 0); motor.dc(2, s, 1)
-        elif cmd == "right":
-            motor.dc(1, t, 0); motor.dc(2, t, 0)
-        elif cmd == "left":
-            motor.dc(1, t, 1); motor.dc(2, t, 1)
-        else:
-            motor.dc(1, 0, 0); motor.dc(2, 0, 0)
-    except OSError:
-        pass
+    # Motors are mounted mirror-image: forward runs motor 1 one way and motor 2 the
+    # other (matches the user's working MicroBlocks IR car: 2 = M1 back, M2 fwd).
+    if cmd == "forward":
+        motors.set((s, 1), (s, 0))
+    elif cmd == "backward":
+        motors.set((s, 0), (s, 1))
+    elif cmd == "right":
+        motors.set((t, 0), (t, 0))
+    elif cmd == "left":
+        motors.set((t, 1), (t, 1))
+    else:
+        motors.set((0, 0), (0, 0))
 
 
 def drive(cmd):
@@ -434,7 +483,7 @@ def handle(line):
 
     if first == "hello":
         pinged = True
-        send("HELLO voicecar " + VERSION)
+        send("HELLO voicecar %s up=%d" % (VERSION, time.ticks_ms() // 1000))
         send("SPEED %d" % speed)
         send("MODE " + mode)
         sound.play("hello")
@@ -545,6 +594,7 @@ def step(state={"buf": "", "dist_at": 0, "sent_dist": -1, "sent_at": 0}):
         sound.play("sad")
         screen.set_face("sad", 3000)
         send("EVENT link-lost")
+    motors.tick()
     sound.tick()
     lights.tick()
     screen.tick()
@@ -556,7 +606,7 @@ def run():
     lights.set((0, 0, 0))
     sound.play("happy")
     screen.say("Voice Car ready")
-    send("HELLO voicecar " + VERSION)
+    send("HELLO voicecar %s up=%d" % (VERSION, time.ticks_ms() // 1000))
     try:
         while True:
             try:
