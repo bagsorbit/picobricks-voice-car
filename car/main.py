@@ -116,8 +116,12 @@ class Motors:
         self.written = now()
         for i in (0, 1):
             for attempt in range(3):
+                pwm = self.now_pwm[i]
+                # Stop exactly as PicoBricks does: speed 0 with direction 0. "Speed 0,
+                # direction 1" left the wheels running on the car (2026-12-04).
+                d = self.now_dir[i] if pwm > 0 else 0
                 try:
-                    motor.dc(i + 1, self.now_pwm[i], self.now_dir[i])
+                    motor.dc(i + 1, pwm, d)
                     break
                 except OSError as e:
                     self.errors += 1
