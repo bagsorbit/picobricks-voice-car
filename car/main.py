@@ -22,7 +22,11 @@ FOLLOW_NEAR = 14       # follow mode backs off closer than this
 FOLLOW_FAR = 28        # and drives on further than this
 FOLLOW_LOST = 90       # nothing in front: wait
 DEADMAN_MS = 2500      # the app pings every second; stop if it goes quiet
-MIN_PWM = 0            # same scale as MicroBlocks: speed 20 = 51 of 255 (the user's working IR car)
+# Tested on the car 2026-12-04: at PWM 51 (MicroBlocks' "speed 20", the user's IR car)
+# stop worked every time; at higher power the motor driver chip froze with the wheels
+# running until the battery was switched off. So 100% here = PWM 51, never more.
+# Raise MAX_PWM only after fixing the electrical noise (e.g. capacitors on the motors).
+MAX_PWM = 51
 TURN_PWM = 200
 
 # ---------------- hardware ----------------
@@ -51,7 +55,7 @@ echo = Pin(14, Pin.IN)
 bt = UART(0, baudrate=9600, tx=Pin(0), rx=Pin(1))
 
 # ---------------- state ----------------
-speed = 40             # percent. Higher power froze the motor driver chip on the car (2026-12-04)
+speed = 100            # percent of MAX_PWM
 move = "stop"          # what the wheels are doing
 mode = "manual"        # manual, wander, follow
 guard = True
@@ -87,7 +91,7 @@ def send(line):
 def pwm_for(pct):
     if pct <= 0:
         return 0
-    return int(MIN_PWM + (255 - MIN_PWM) * pct / 100)
+    return int(MAX_PWM * min(pct, 100) / 100)
 
 
 # Soft start and soft stop. On the car (2026-12-04) the Bluetooth link dropped at "stop"
@@ -178,7 +182,7 @@ def recover_bus():
 
 def set_wheels(cmd):
     s = pwm_for(speed)
-    t = pwm_for(speed * TURN_PWM // 255)
+    t = s                  # turning slower than this barely moves on the safe power
     # Motors are mounted mirror-image: forward runs motor 1 one way and motor 2 the
     # other (matches the user's working MicroBlocks IR car: 2 = M1 back, M2 fwd).
     if cmd == "forward":
@@ -206,7 +210,7 @@ def drive(cmd):
 
 def set_speed(pct):
     global speed
-    speed = max(10, min(100, int(pct)))
+    speed = max(50, min(100, int(pct)))   # below half of the safe power the wheels don't turn
     set_wheels(move)
     screen.dirty = True
     send("SPEED %d" % speed)
@@ -550,9 +554,9 @@ def handle(line):
         except ValueError:
             pass
     elif first == "faster":
-        set_speed(speed + 20)
+        set_speed(speed + 10)
     elif first == "slower":
-        set_speed(speed - 20)
+        set_speed(speed - 10)
     elif first == "lights" and arg:
         set_lights(arg)
     elif first == "sound" and arg:

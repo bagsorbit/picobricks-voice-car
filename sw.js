@@ -1,5 +1,5 @@
 // Lets the page open with no signal (e.g. driving outdoors). Network first, cache as fallback.
-const C = 'voice-car-v4';
+const C = 'voice-car-v5';
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(['./', 'index.html', 'manifest.json', 'icon.svg']))); });
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
