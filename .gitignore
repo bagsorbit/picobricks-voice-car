@@ -1,0 +1,4 @@
+.venv/
+car/backups/
+.DS_Store
+__pycache__/
