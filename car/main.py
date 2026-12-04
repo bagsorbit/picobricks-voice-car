@@ -26,7 +26,16 @@ MIN_PWM = 130          # PicoBricks: both motors together don't move at 128 or b
 TURN_PWM = 200
 
 # ---------------- hardware ----------------
-i2c = I2C(0, scl=Pin(5), sda=Pin(4), freq=400000)
+# 100 kHz, not 400: the motor driver kept missing messages (ETIMEDOUT) at 400 kHz with the
+# motors running, and while it misses them it keeps running the last command.
+I2C_FREQ = 100000
+
+
+def make_i2c():
+    return I2C(0, scl=Pin(5), sda=Pin(4), freq=I2C_FREQ)
+
+
+i2c = make_i2c()
 motor = MotorDriver(i2c)
 try:
     oled = SSD1306_I2C(128, 64, i2c, addr=0x3C)
@@ -85,9 +94,10 @@ def pwm_for(pct):
 # and the wheels kept turning: an instant full-to-zero stop kicks a voltage spike back
 # into the supply. Motors now ramp up over RAMP_MS and down over STOP_MS, and the
 # command is re-sent every REFRESH_MS in case the motor driver missed or lost one.
-RAMP_MS = 350
+RAMP_MS = 300
 STOP_MS = 120
-REFRESH_MS = 250
+REFRESH_MS = 1000       # re-send the command once a second, not four times
+STEP_MS = 60            # ramp in a few steps: every message is a chance for the driver to miss one
 
 
 class Motors:
@@ -105,18 +115,22 @@ class Motors:
     def write(self):
         self.written = now()
         for i in (0, 1):
-            try:
-                motor.dc(i + 1, self.now_pwm[i], self.now_dir[i])
-            except OSError as e:
-                self.errors += 1
-                log("motor driver write failed:", e)
+            for attempt in range(3):
+                try:
+                    motor.dc(i + 1, self.now_pwm[i], self.now_dir[i])
+                    break
+                except OSError as e:
+                    self.errors += 1
+                    log("motor driver write failed:", e, "try", attempt + 1)
+                    recover_bus()
+            time.sleep_ms(2)   # give the driver's own chip a moment between the two motors
 
     def tick(self):
-        if since(self.last) < 20:
+        if since(self.last) < STEP_MS:
             return
         self.last = now()
-        step = max(1, 255 * 20 // RAMP_MS)
-        down = max(1, 255 * 20 // STOP_MS)
+        step = max(1, 255 * STEP_MS // RAMP_MS)
+        down = max(1, 255 * STEP_MS // STOP_MS)
         changed = False
         for i in (0, 1):
             pwm, d = self.target[i]
@@ -138,6 +152,24 @@ class Motors:
 
 
 motors = Motors()
+
+
+def recover_bus():
+    # If a chip on the bus got stuck mid-message it can hold the data line low.
+    # Clock it free, then start the bus again.
+    global i2c
+    try:
+        scl = Pin(5, Pin.OUT, value=1)
+        Pin(4, Pin.IN, Pin.PULL_UP)
+        for _ in range(9):
+            scl.value(0); time.sleep_us(10); scl.value(1); time.sleep_us(10)
+        i2c = make_i2c()
+        motor.i2c = i2c
+        if oled is not None:
+            oled.i2c = i2c
+    except Exception as e:
+        log("bus recovery failed:", e)
+    time.sleep_ms(3)
 
 
 def set_wheels(cmd):
@@ -320,9 +352,11 @@ class Screen:
             self.blinking = False
             self.blink_at = time.ticks_add(t, 2500 + random.getrandbits(12))
             self.dirty = True
-        if abs(dist - self.shown_dist) >= 2 and since(self.last_draw) > 400:
+        if abs(dist - self.shown_dist) >= 2 and since(self.last_draw) > 1000:
             self.dirty = True
-        if self.dirty and since(self.last_draw) >= 80:
+        # The screen shares the motor driver's bus: redraw less often while driving.
+        gap = 150 if move == "stop" else 400
+        if self.dirty and since(self.last_draw) >= gap:
             self.draw()
 
     def draw(self):
