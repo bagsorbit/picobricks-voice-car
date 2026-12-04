@@ -59,6 +59,14 @@ def since(t):
     return time.ticks_diff(time.ticks_ms(), t)
 
 
+def log(*a):
+    # Goes to the USB console only (seen when plugged into the Mac).
+    try:
+        print("%7d" % (time.ticks_ms() % 10000000), *a)
+    except Exception:
+        pass
+
+
 def send(line):
     try:
         bt.write(line + "\n")
@@ -73,9 +81,13 @@ def pwm_for(pct):
     return int(MIN_PWM + (255 - MIN_PWM) * pct / 100)
 
 
-# Soft start: motors ramp up instead of jumping to full power. A sudden full-power start
-# dips the battery enough to drop the Bluetooth link (seen on the car 2026-12-04).
+# Soft start and soft stop. On the car (2026-12-04) the Bluetooth link dropped at "stop"
+# and the wheels kept turning: an instant full-to-zero stop kicks a voltage spike back
+# into the supply. Motors now ramp up over RAMP_MS and down over STOP_MS, and the
+# command is re-sent every REFRESH_MS in case the motor driver missed or lost one.
 RAMP_MS = 350
+STOP_MS = 120
+REFRESH_MS = 250
 
 
 class Motors:
@@ -83,25 +95,28 @@ class Motors:
     now_pwm = [0, 0]
     now_dir = [0, 0]
     last = 0
+    written = 0
+    errors = 0
 
     def set(self, m1, m2):
         self.target = [m1, m2]
-        if m1[0] == 0 and m2[0] == 0:
-            self.now_pwm = [0, 0]  # stopping is always instant
-            self.write()
+        log("motors ->", m1, m2)
 
     def write(self):
-        try:
-            for i in (0, 1):
+        self.written = now()
+        for i in (0, 1):
+            try:
                 motor.dc(i + 1, self.now_pwm[i], self.now_dir[i])
-        except OSError:
-            pass
+            except OSError as e:
+                self.errors += 1
+                log("motor driver write failed:", e)
 
     def tick(self):
         if since(self.last) < 20:
             return
         self.last = now()
         step = max(1, 255 * 20 // RAMP_MS)
+        down = max(1, 255 * 20 // STOP_MS)
         changed = False
         for i in (0, 1):
             pwm, d = self.target[i]
@@ -114,11 +129,11 @@ class Motors:
             if cur < pwm:
                 cur = min(pwm, cur + step)
             elif cur > pwm:
-                cur = max(pwm, cur - step * 2)
+                cur = max(pwm, cur - down)
             if cur != self.now_pwm[i]:
                 self.now_pwm[i] = cur
                 changed = True
-        if changed:
+        if changed or since(self.written) >= REFRESH_MS:
             self.write()
 
 
@@ -477,6 +492,7 @@ def handle(line):
     if text == "ping":
         pinged = True
         return
+    log("got:", text)
     words = text.split()
     first, rest = words[0], words[1:]
     arg = rest[0] if rest else ""
@@ -594,15 +610,22 @@ def step(state={"buf": "", "dist_at": 0, "sent_dist": -1, "sent_at": 0}):
         sound.play("sad")
         screen.set_face("sad", 3000)
         send("EVENT link-lost")
+        log("phone went quiet: stopped")
     motors.tick()
+    if since(state.get("beat", 0)) >= 5000:
+        state["beat"] = now()
+        log("alive: move", move, "pwm", motors.now_pwm, "dist", dist, "driver errors", motors.errors)
     sound.tick()
     lights.tick()
     screen.tick()
 
 
 def run():
+    log("boot: Voice Car", VERSION)
     drive("stop")
     set_wheels("stop")
+    motors.now_pwm = [0, 0]
+    motors.write()          # the motor driver may still be running from before a restart
     lights.set((0, 0, 0))
     sound.play("happy")
     screen.say("Voice Car ready")
@@ -616,6 +639,8 @@ def run():
             time.sleep_ms(5)
     finally:
         set_wheels("stop")
+        motors.now_pwm = [0, 0]
+        motors.write()
         buzzer.duty_u16(0)
 
 
