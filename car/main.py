@@ -24,9 +24,11 @@ FOLLOW_LOST = 90       # nothing in front: wait
 DEADMAN_MS = 2500      # the app pings every second; stop if it goes quiet
 # Tested on the car 2026-12-04: at PWM 51 (MicroBlocks' "speed 20", the user's IR car)
 # stop worked every time; at higher power the motor driver chip froze with the wheels
-# running until the battery was switched off. So 100% here = PWM 51, never more.
+# running until the battery was switched off.
+# Speed test 2026-12-05 on a USB power bank, wheels in the air, 5 forward/stop presses
+# per step: PWM 89 stopped every time, PWM 102 froze the chip. So 100% here = PWM 89.
 # Raise MAX_PWM only after fixing the electrical noise (e.g. capacitors on the motors).
-MAX_PWM = 51
+MAX_PWM = 89
 TURN_PWM = 200
 
 # ---------------- hardware ----------------
